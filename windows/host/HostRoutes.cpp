@@ -713,12 +713,20 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, HostState& state) {
             auto d = (reqId == "virtual")
                 ? std::find_if(list.begin(), list.end(), [](const auto& item){ return vdd::isVirtualOutput(item.name); })
                 : std::find_if(list.begin(), list.end(), [&](const auto& item){ return item.id == reqId && vdd::isVirtualOutput(item.name); });
-            if (d == list.end()) return replyError(res, "Virtual display not found.", 404);
-            const std::string removedId = d->id;
+            std::string removedId;
+            if (d == list.end()) {
+                // A stale MttVDD monitor can stay present in PnP without
+                // enumerating as an output (#268); let removeVirtualDisplay
+                // clean up the driver state instead of dead-ending at 404.
+                if (reqId != "virtual" || !vdd::isDriverInstalled())
+                    return replyError(res, "Virtual display not found.", 404);
+            } else {
+                removedId = d->id;
+            }
             std::string err;
             if (!vdd::removeVirtualDisplay(err))
                 return replyError(res, err.empty() ? "Could not remove virtual display." : err, 500);
-            {
+            if (!removedId.empty()) {
                 std::lock_guard lock(mutex);
                 for (auto it = sessions.begin(); it != sessions.end(); ) {
                     if (it->second.session->currentDisplayId() == removedId) {

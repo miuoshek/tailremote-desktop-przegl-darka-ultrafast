@@ -638,32 +638,54 @@ bool removeVirtualDisplay(std::string& error) {
         }
     }
 
-    if (virtualDevices.empty()) return true;
-    if (totalAttached <= static_cast<int>(virtualDevices.size())) {
-        error = "Cannot remove the only active display.";
+    if (!virtualDevices.empty()) {
+        if (totalAttached <= static_cast<int>(virtualDevices.size())) {
+            error = "Cannot remove the only active display.";
+            return false;
+        }
+
+        if (!detachViaDisplayConfig(virtualDevices)) {
+            for (const auto& devName : virtualDevices) {
+                DEVMODEW dm{};
+                dm.dmSize = sizeof(dm);
+                dm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+                dm.dmPosition.x = 0;
+                dm.dmPosition.y = 0;
+                dm.dmPelsWidth = 0;
+                dm.dmPelsHeight = 0;
+                ChangeDisplaySettingsExW(devName.c_str(), &dm, nullptr, CDS_UPDATEREGISTRY | CDS_NORESET, nullptr);
+            }
+            ChangeDisplaySettingsExW(nullptr, nullptr, nullptr, 0, nullptr);
+        }
+
+        for (int i = 0; i < 20; ++i) {
+            if (findVirtualDisplayDeviceName(true).empty()) break;
+            Sleep(200);
+        }
+        if (!findVirtualDisplayDeviceName(true).empty()) {
+            error = "Virtual display could not be detached from desktop.";
+            return false;
+        }
+    }
+
+    // Detaching from the desktop topology is not removal on its own: the
+    // documented contract of this function is count=0 plus a driver reload.
+    // Without it vdd_settings.xml keeps <count>1</count>, the MttVDD monitor
+    // stays present in PnP and the driver recreates it on the next boot
+    // (#268). This also runs when nothing was attached, so a stale driver
+    // state left by an older remove can still be cleaned up.
+    std::string xmlError;
+    if (!writeSettingsXml(0, 0, 0, xmlError)) {
+        error = xmlError.empty() ? "Could not update the virtual display settings." : xmlError;
         return false;
     }
-
-    if (!detachViaDisplayConfig(virtualDevices)) {
-        for (const auto& devName : virtualDevices) {
-            DEVMODEW dm{};
-            dm.dmSize = sizeof(dm);
-            dm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
-            dm.dmPosition.x = 0;
-            dm.dmPosition.y = 0;
-            dm.dmPelsWidth = 0;
-            dm.dmPelsHeight = 0;
-            ChangeDisplaySettingsExW(devName.c_str(), &dm, nullptr, CDS_UPDATEREGISTRY | CDS_NORESET, nullptr);
-        }
-        ChangeDisplaySettingsExW(nullptr, nullptr, nullptr, 0, nullptr);
+    bool leftDisabled = false;
+    reloadVirtualDisplayDriver(&leftDisabled);
+    if (leftDisabled) {
+        error = "Virtual display driver could not be re-enabled.";
+        return false;
     }
-
-    for (int i = 0; i < 20; ++i) {
-        if (findVirtualDisplayDeviceName(true).empty()) return true;
-        Sleep(200);
-    }
-    error = "Virtual display could not be detached from desktop.";
-    return false;
+    return true;
 }
 
 bool isProcessElevated() {
