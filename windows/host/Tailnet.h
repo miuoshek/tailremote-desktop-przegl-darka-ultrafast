@@ -296,6 +296,21 @@ inline std::vector<std::string> orderCandidateIps(const std::vector<std::string>
     return v4;
 }
 
+// A cached Wake-on-LAN peer is stale once neither its node ID nor its DNS
+// name shows up in a current `tailscale status --json` peer list. That list
+// also contains offline peers, so a device that is merely powered off (and
+// must stay wakeable) is never stale; only devices removed from the tailnet
+// are. A cached entry with neither an ID nor a DNS name cannot be judged
+// and is always kept.
+inline bool isStaleCachedWolPeer(const CachedPeerWol& cached, const std::vector<TailnetPeer>& peers) {
+    if (cached.id.empty() && cached.dns.empty()) return false;
+    for (const auto& p : peers) {
+        if (!cached.id.empty() && (cached.id == p.id || cached.id == p.dns)) return false;
+        if (!cached.dns.empty() && (cached.dns == p.id || cached.dns == p.dns)) return false;
+    }
+    return true;
+}
+
 struct Tailnet {
     std::string authority, ip, error;
     std::vector<std::string> selfIps;

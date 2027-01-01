@@ -22,6 +22,7 @@ PeerDiscovery discoverPeerLines() {
         out.error = res.error.empty() ? "Could not query Tailscale." : res.error;
         return out;
     }
+    tv::wol::pruneStaleCachedPeers(res.net.peers);
     auto found = availableDesktops(res.net.peers);
     for (const auto& peer : found) {
         if (peer.dns.empty()) continue;

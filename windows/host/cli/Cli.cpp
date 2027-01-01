@@ -400,6 +400,7 @@ int runWake(const std::vector<std::string>& args) {
     if (!hasLocalMatch) {
         auto ts = readTailnet();
         if (ts.ok()) {
+            wol::pruneStaleCachedPeers(ts.net.peers);
             onlinePeers = availableDesktops(ts.net.peers);
         }
     }

@@ -1,5 +1,6 @@
 #include "WakeOnLAN.h"
 #ifdef _WIN32
+#include "SettingsStore.h"
 #include "Tailnet.h"
 #endif
 #include <cstdio>
@@ -223,6 +224,70 @@ int main() {
         cap = {};
         auto r7 = wakeInterfaces({targetIn25}, "192.168.1.255", relays, "PC", &only25, nullptr, relayHook, &cap);
         CHECK(!r7.ok && r7.httpStatus == 400 && cap.relayCalls == 0);
+    }
+
+    // 6. Stale cached WoL peers (issue #466): a cached peer is stale only when
+    // it no longer appears in the tailnet peer list at all. The status list
+    // contains offline peers too, so a powered-off device is never stale.
+    {
+        TailnetPeer alive;
+        alive.id = "node-alive";
+        alive.dns = "alive.example.ts.net";
+        alive.online = true;
+        TailnetPeer asleep;
+        asleep.id = "node-asleep";
+        asleep.dns = "asleep.example.ts.net";
+        asleep.online = false;
+        const std::vector<TailnetPeer> peers{alive, asleep};
+
+        CachedPeerWol byId;
+        byId.id = "node-alive";
+        byId.dns = "alive.example.ts.net";
+        CHECK(!isStaleCachedWolPeer(byId, peers));
+
+        CachedPeerWol poweredOff;
+        poweredOff.id = "node-asleep";
+        poweredOff.dns = "asleep.example.ts.net";
+        CHECK(!isStaleCachedWolPeer(poweredOff, peers));
+
+        // Entries cached before node IDs were stored are keyed by DNS name.
+        CachedPeerWol legacyDnsKey;
+        legacyDnsKey.id = "asleep.example.ts.net";
+        legacyDnsKey.dns = "asleep.example.ts.net";
+        CHECK(!isStaleCachedWolPeer(legacyDnsKey, peers));
+
+        CachedPeerWol removed;
+        removed.id = "node-removed";
+        removed.dns = "removed.example.ts.net";
+        CHECK(isStaleCachedWolPeer(removed, peers));
+
+        // No ID and no DNS name: cannot be judged, always kept.
+        CachedPeerWol anonymous;
+        CHECK(!isStaleCachedWolPeer(anonymous, peers));
+    }
+
+    // 7. pruneStaleCachedPeers removes removed devices from settings, keeps
+    // devices that still exist in the tailnet, and deletes nothing when the
+    // caller has no current peer data (empty list).
+    {
+        auto mkPeer = [](const char* id, const char* dns) {
+            TailnetPeer p;
+            p.id = id;
+            p.dns = dns;
+            p.name = dns;
+            p.available = true;
+            p.lan = {{"", "02:11:22:33:44:66", "192.0.2.20", "192.0.2.255", "192.0.2.0/24"}};
+            return p;
+        };
+        cacheOnlinePeers({mkPeer("prune-keep", "keep.example.ts.net"),
+                          mkPeer("prune-drop", "drop.example.ts.net")});
+        pruneStaleCachedPeers({});
+        CHECK(findCachedPeer("prune-keep").has_value());
+        CHECK(findCachedPeer("prune-drop").has_value());
+        pruneStaleCachedPeers({mkPeer("prune-keep", "keep.example.ts.net")});
+        CHECK(findCachedPeer("prune-keep").has_value());
+        CHECK(!findCachedPeer("prune-drop").has_value());
+        settings::update([](MutJsonVal root) { root.ensureObj("wolPeers").erase("prune-keep"); });
     }
 #endif
 

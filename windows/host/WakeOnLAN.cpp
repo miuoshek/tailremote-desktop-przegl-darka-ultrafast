@@ -403,6 +403,22 @@ void cacheOnlinePeers(const std::vector<TailnetPeer>& peers) {
     });
 }
 
+void pruneStaleCachedPeers(const std::vector<TailnetPeer>& peers) {
+    // An empty peer list means the caller has no current tailnet data (for
+    // example a failed status read), which must never delete cached peers:
+    // absence of data is not proof that a device was removed.
+    if (peers.empty()) return;
+    std::vector<std::string> staleKeys;
+    for (const auto& cached : loadCachedPeers()) {
+        if (isStaleCachedWolPeer(cached, peers)) staleKeys.push_back(cached.id);
+    }
+    if (staleKeys.empty()) return;
+    settings::update([&](MutJsonVal root) {
+        auto map = root.ensureObj("wolPeers");
+        for (const auto& key : staleKeys) map.erase(key.c_str());
+    });
+}
+
 std::optional<CachedPeerWol> findCachedPeer(std::string_view query) {
     query = trimAscii(query);
     if (query.empty()) return std::nullopt;

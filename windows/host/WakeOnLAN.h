@@ -80,6 +80,11 @@ bool sendMagicPacket(std::string_view mac, std::string_view broadcast, std::stri
 
 std::vector<CachedPeerWol> loadCachedPeers();
 void cacheOnlinePeers(const std::vector<TailnetPeer>& peers);
+// Drops cached Wake-on-LAN peers that no longer appear in the given peer
+// list (see isStaleCachedWolPeer in Tailnet.h). Callers must pass a peer list
+// from a successful `tailscale status --json` read; an empty list prunes
+// nothing, because missing data is not proof that a device was removed.
+void pruneStaleCachedPeers(const std::vector<TailnetPeer>& peers);
 std::optional<CachedPeerWol> findCachedPeer(std::string_view query);
 
 WakeResult wakeInterfaces(

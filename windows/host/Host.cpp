@@ -205,6 +205,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             }
             r = readTailnet();
             if (!r.ok()) return r;
+            wol::pruneStaleCachedPeers(r.net.peers);
             if (!configureServe(r.net, r.error, &r.errKind)) {
                 if (r.errKind == TailnetErrKind::None) r.errKind = TailnetErrKind::Fatal;
             }
