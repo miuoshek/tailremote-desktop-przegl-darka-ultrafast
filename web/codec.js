@@ -358,18 +358,26 @@ export async function setViewerOffer(pc, display, fps, codec, preferHdr = false,
       return idx === -1 ? levels.length - 1 : idx;
     };
     const probeH264 = async (id, minLevel, probeFps) => {
-      for (let i = targetH264Idx(probeFps); i >= 0; i--) {
-        const [lvl, frame, second] = levels[i];
-        if (lvl <= minLevel) break;
-        const higher = id.slice(0, 4) + lvl.toString(16).padStart(2, '0');
-        const [w, h] = fittedSize(width, height, probeFps, 16, frame, second);
-        const video = { contentType: 'video/H264;packetization-mode=1;profile-level-id=' + higher,
-          width: w, height: h, framerate: probeFps, bitrate: Math.min(50000000, Math.round(w * h * probeFps * 0.12)) };
-        const ok = await cachedDecodingCheck(`h264:${higher}:${w}x${h}@${probeFps}`, video,
-          (info) => info.supported && info.smooth);
-        if (ok) return lvl;
-      }
-      return null;
+      const attempt = async (keySuffix, predicate) => {
+        for (let i = targetH264Idx(probeFps); i >= 0; i--) {
+          const [lvl, frame, second] = levels[i];
+          if (lvl <= minLevel) break;
+          const higher = id.slice(0, 4) + lvl.toString(16).padStart(2, '0');
+          const [w, h] = fittedSize(width, height, probeFps, 16, frame, second);
+          const video = { contentType: 'video/H264;packetization-mode=1;profile-level-id=' + higher,
+            width: w, height: h, framerate: probeFps, bitrate: Math.min(50000000, Math.round(w * h * probeFps * 0.12)) };
+          const ok = await cachedDecodingCheck(`h264${keySuffix}:${higher}:${w}x${h}@${probeFps}`, video, predicate);
+          if (ok) return lvl;
+        }
+        return null;
+      };
+      const smooth = await attempt('', (info) => info.supported && info.smooth);
+      if (smooth) return smooth;
+      // Some software decoders (e.g. Linux ARM64 Chrome without a hardware
+      // decode device) report smooth:false at every level while decoding
+      // fine. Mirror the HEVC probe: fall back to supported-only so the
+      // offer is not stuck at the browser default level 3.1 (#470).
+      return attempt('-sup', (info) => info.supported);
     };
 
     const fallbackTarget = fallbackFps < fps ? levels[targetH264Idx(fallbackFps)][0] : 0;

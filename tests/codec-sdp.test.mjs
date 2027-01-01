@@ -366,3 +366,17 @@ test('setViewerOffer upgrades H264/HEVC for Maxxing fps and preserves higher fal
     assert.match(pcHevc.calls.at(-1), /a=fmtp:35 level-id=120;tx-mode=SRST\r\n/);
   });
 });
+
+test('setViewerOffer upgrades H.264 past level 3.1 when decoder reports supported but never smooth (#470)', async () => {
+  await withMockMediaCapabilities(async () => {
+    // Software-decoded Chrome on Linux ARM64: supported at every level,
+    // smooth:false everywhere (see #470).
+    return { supported: true, smooth: false, powerEfficient: false };
+  }, async () => {
+    const pc = makePc(MAIN_AND_BASELINE_SDP);
+    await setViewerOffer(pc, { pixelWidth: 2560, pixelHeight: 1440 }, 60, 'h264');
+    const sdp = pc.calls.at(-1);
+    assert.match(sdp, /a=fmtp:102 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=4d0033\r\n/);
+    assert.match(sdp, /a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e033\r\n/);
+  });
+});
