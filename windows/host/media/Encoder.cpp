@@ -241,7 +241,13 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
         if (!requireHr(MFCreateAttributes(&enumAttrs, 1), "Create MFT enum attributes", err)) return false;
         LUID luid{};
         if (!adapterInfo(encodeDevice, luid, vendorId, err)) return false;
-        vbrRateControl_ = (vendorId == 0x8086);
+        // Intel Quick Sync uses peak-constrained VBR. AMD (0x1002) joins it
+        // for H.264 (#445): under CBR the AMD Media Foundation encoder pads
+        // near-still frames with filler up to the full target bitrate, while
+        // VBR with the MinQP floor set below idles near zero. HEVC on AMD is
+        // excluded: its driver only applies the QP floor to the first
+        // I-frame and still drops P-frames to QP 0.
+        vbrRateControl_ = (vendorId == 0x8086) || (vendorId == 0x1002 && !hevc);
         if (!requireHr(enumAttrs->SetBlob(MFT_ENUM_ADAPTER_LUID, reinterpret_cast<const UINT8*>(&luid), sizeof(luid)),
                        "Set adapter LUID", err))
             return false;
@@ -336,6 +342,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
 
     st_->mft.As(&codecApi_);
     const bool nvenc = vendorId == 0x10DE;
+    const bool amd = vendorId == 0x1002;
     const bool tuneNvenc = nvenc && tailVisionEnabled();
     const auto nvencBuffer = static_cast<UINT32>(tuneNvenc
         ? static_cast<int64_t>(bitrate) * 12 / fps_ : bitrate / 2);
@@ -345,6 +352,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode);
     if (vbrRateControl_) {
         setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, 100000000u);
+        if (amd) setCodecU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, 20u);
     } else if (nvenc) {
         setCodecU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, tuneNvenc ? 12u : 20u);
         setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, nvencBuffer);
@@ -436,6 +444,7 @@ bool Encoder::open(ID3D11Device* device, const std::string& backend, int w, int 
     setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonRateControlMode, rcMode);
     if (vbrRateControl_) {
         setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonMaxBitRate, 100000000u);
+        if (amd) setCodecU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, 20u);
     } else if (nvenc) {
         setCodecU32(codecApi_.Get(), CODECAPI_AVEncVideoMinQP, tuneNvenc ? 12u : 20u);
         setCodecU32(codecApi_.Get(), CODECAPI_AVEncCommonBufferSize, nvencBuffer);
