@@ -465,6 +465,26 @@ export function installSoftKeyboard({
     return { deletes, added: n.done ? '' : next.slice(nextOffset) };
   }
 
+  // How many graphemes a delete beforeinput will remove. IMEs replacing a
+  // selected word (e.g. Gboard suggestion tap, #475) report the whole word
+  // in getTargetRanges(); collapsing that to a single Backspace leaves the
+  // rest of the old word on the host.
+  function targetedDeleteCount(event) {
+    const ranges = typeof event.getTargetRanges === 'function' ? event.getTargetRanges() : [];
+    if (!ranges.length) return 1;
+    let count = 0;
+    for (const range of ranges) {
+      const slice = softKeyboard.value
+        .slice(range.startOffset ?? 0, range.endOffset ?? 0)
+        .replaceAll(spacer, '');
+      if (!slice) continue;
+      count += graphemeSegmenter
+        ? [...graphemeSegmenter.segment(slice)].length
+        : [...slice].length;
+    }
+    return Math.min(512, Math.max(1, count));
+  }
+
   function sendTextChunks(text) {
     let chunk = '';
     for (const character of text) {
@@ -622,10 +642,14 @@ export function installSoftKeyboard({
       event.preventDefault();
       if (special === 'Enter') {
         flushText({ reset: true });
-      } else if (committed) {
-        resetField();
+        keyTap(special);
+      } else {
+        const taps = targetedDeleteCount(event);
+        if (committed) {
+          resetField();
+        }
+        for (let i = 0; i < taps; i++) keyTap(special);
       }
-      keyTap(special);
     }
   });
   softKeyboard.addEventListener('focus', () => {
