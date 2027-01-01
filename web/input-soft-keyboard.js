@@ -581,7 +581,19 @@ export function installSoftKeyboard({
   }
 
   function finishSoftKeyboard() {
-    if (!composing && compositionTimer && !compositionCancelled) flushText({ reset: true });
+    if (compositionCancelled) {
+      cancelSoftKeyboard();
+      return;
+    }
+    // Flush an in-progress composition instead of discarding it: IMEs that
+    // compose whole words (e.g. Naver SmartBoard, #477) may not have fired
+    // compositionend yet when the keyboard is dismissed.
+    if (composing) {
+      composing = false;
+      flushText({ reset: true });
+    } else if (compositionTimer) {
+      flushText({ reset: true });
+    }
     cancelSoftKeyboard();
   }
 
@@ -649,8 +661,16 @@ export function installSoftKeyboard({
         if (shortcut) {
           emitSoftShortcut(shortcut, mods);
           cancelSoftKeyboard();
+          return;
         }
       }
+      // Send composing text live via the grapheme diff (#477). IMEs such as
+      // Naver SmartBoard route both Korean syllable composition and English
+      // predictive composition through setComposingText and may hold one
+      // composition open across a whole word, so waiting for compositionend
+      // shows nothing on the host. Revisions of the composing region diff
+      // into Backspace + replacement text on the next input event.
+      flushText({ inputType: event.inputType });
       return;
     }
     if (compositionCancelled) {
